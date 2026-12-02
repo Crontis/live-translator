@@ -1,0 +1,70 @@
+# Chinese term <TAB> English term the translator must use. Lines starting with # are ignored.
+# The Chinese terms are also given to Whisper as vocabulary, which makes it mishear them less.
+# This is an example for a digital painting lesson. Put your own course's terms in
+# glossary.local.tsv (same format, not committed); the server uses it instead when it exists.
+# Restart the server after editing.
+图层	layer
+新建图层	new layer
+图层蒙版	layer mask
+剪贴蒙版	clipping mask
+正片叠底	Multiply
+滤色	Screen
+叠加	Overlay
+柔光	Soft Light
+强光	Hard Light
+发光	Add (Glow)
+发光图层	Add (Glow) layer
+线性减淡	Linear Dodge
+颜色减淡	Color Dodge
+不透明度	opacity
+混合模式	blending mode
+喷枪	airbrush
+笔刷	brush
+画笔	brush
+橡皮擦	eraser
+吸管	eyedropper
+套索	lasso
+选区	selection
+渐变	gradient
+液化	liquify
+涂抹	smudge
+模糊	blur
+线稿	line art
+草稿	rough sketch
+上色	coloring
+底色	base color
+固有色	local color
+平涂	flat colors
+厚涂	painterly rendering
+赛璐璐	cel shading
+暗部	shadows
+亮部	lit areas
+高光	highlights
+反光	reflected light
+环境光	ambient light
+轮廓光	rim light
+明暗交界线	terminator line
+投影	cast shadow
+光源	light source
+打光	lighting
+色相	hue
+饱和度	saturation
+明度	brightness
+冷暖	color temperature
+色调	tone
+透视	perspective
+构图	composition
+人体	anatomy
+五官	facial features
+头发	hair
+质感	texture
+体积感	sense of volume
+三维模型	3D model
+建模	modeling
+渲染	render
+脏	muddy (colors)
+消失点	vanishing point
+视平线	horizon line
+一点透视	one-point perspective
+两点透视	two-point perspective
+近大远小	things shrink with distance

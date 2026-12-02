@@ -1,0 +1,19 @@
+[project]
+name = "live-translator-server"
+version = "0.1.0"
+description = "Local server for the live Chinese-to-English speech translator"
+authors = [
+    { name = "crontis", email = "dev@crontis.net" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "anthropic>=2.15.0",
+    "kokoro-onnx>=0.6.1",
+    "mlx-audio>=0.6.9",
+    "mlx-lm>=0.32.2",
+    "mlx-whisper>=0.4.3",
+    "numpy>=2.5.5",
+    "pyobjc-framework-vision>=13.1",
+    "soundfile>=0.14.0",
+    "websockets>=17.4",
+]
