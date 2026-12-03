@@ -154,12 +154,16 @@ afplay out.wav
   the Chrome Web Store.
 - **Chinese to English only.** The prompts, glossary and text detection are written for that pair.
 - **Subtitle mode** only finds subtitle files whose address contains `/subtitle/` and ends in `.srt` or `.vtt`, which
-  is how the players it was tested with load them. Other players fall back to live translation.
+  is how the players it was tested with load them. Other players fall back to live translation. The extension only
+  sees requests the page made before you clicked *Translate this tab* if they are among the page's first 250; if a
+  lesson with subtitles is translated live anyway, reload the page while translating.
 - **The picture delay** draws the video on a canvas, so it does not work on DRM-protected video (Netflix and the
   like), where the browser hides the frames. There the English is simply ~2 s behind the picture.
 - **No automated tests.** `server/test_client.py` runs a recording through the server by hand.
 - **Only browser extensions may connect to the server.** It listens on `127.0.0.1` only and refuses WebSocket
   connections from web pages (checked by their `Origin`), so a site you visit can't use or reset it.
+- **The extension only runs in the tab you translate.** Its script is injected into that tab when you start (and
+  into pages and frames that load there while translating), not into any other page you visit.
 
 - Speech recognition still mishears now and then (喷枪 → 宽枪, 图层 → 涂层). The translator usually repairs them
   from context. Words that are in the glossary are heard far more reliably, so add the course's own

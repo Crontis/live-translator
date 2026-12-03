@@ -26,6 +26,19 @@ async function ensureOffscreen() {
   });
 }
 
+// content.js runs only in the tab being translated: injected into all its frames on start,
+// and into every frame that finishes loading there later (navigation, a player iframe).
+async function inject(tabId, frameIds) {
+  const target = frameIds ? { tabId, frameIds } : { tabId, allFrames: true };
+  await chrome.scripting.executeScript({ target, files: ['content.js'] })
+    .catch((e) => console.log('inject:', e.message));
+}
+
+async function modeMessage() {
+  const s = await settings();
+  return { type: 'videoDelay', sec: s.videoDelay, auto: s.videoDelayAuto, screen: s.screenText, subs: s.useSubtitles };
+}
+
 function toTab(msg) {
   if (state.tabId == null) return;
   chrome.tabs.sendMessage(state.tabId, { lt: true, ...msg }).catch(() => {});
@@ -57,8 +70,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await chrome.runtime.sendMessage({
           target: 'offscreen', type: 'start', streamId: msg.streamId, settings: await settings(),
         });
-        const s = await settings();
-        toTab({ type: 'videoDelay', sec: s.videoDelay, auto: s.videoDelayAuto, screen: s.screenText, subs: s.useSubtitles });
+        await inject(msg.tabId);
+        toTab(await modeMessage());
         reply({ ok: true });
         break;
       }
@@ -72,10 +85,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       case 'settings':
         await chrome.storage.local.set(msg.settings);
         chrome.runtime.sendMessage({ target: 'offscreen', type: 'settings', settings: await settings() }).catch(() => {});
-        if (state.running) {
-          const s = await settings();
-          toTab({ type: 'videoDelay', sec: s.videoDelay, auto: s.videoDelayAuto, screen: s.screenText, subs: s.useSubtitles });
-        }
+        if (state.running) toTab(await modeMessage());
         reply({ ok: true });
         break;
       // From the offscreen document
@@ -89,6 +99,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         await stop(msg.reason || 'capture ended');
         break;
       // From the content script in the captured tab
+      case 'hello': // a frame was just injected: its settings, or null if the tab is no longer translated
+        reply(state.running && sender.tab?.id === state.tabId ? { lt: true, ...(await modeMessage()) } : null);
+        break;
       case 'speak':    // {id, text, dur} subtitle sentence to synthesize ahead of time
       case 'playCue':  // {id} play that sentence now
         if (state.running && sender.tab?.id === state.tabId) {
@@ -120,3 +133,6 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => { if (tabId === state.tabId) stop('tab closed'); });
+chrome.webNavigation.onCompleted.addListener(({ tabId, frameId }) => {
+  if (state.running && tabId === state.tabId) inject(tabId, [frameId]);
+});

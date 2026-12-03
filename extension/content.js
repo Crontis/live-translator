@@ -1,5 +1,6 @@
-// Runs in every frame. Frames that contain a <video> show the English captions and obey
-// pause/play requests from the translator; any frame reports seeks so queued speech is dropped.
+// Injected by background.js into every frame of the tab being translated (nowhere else).
+// Frames that contain a <video> show the English captions and obey pause/play requests from
+// the translator; any frame reports seeks so queued speech is dropped.
 (() => {
   if (window.__liveTranslator) return;
   window.__liveTranslator = true;
@@ -364,8 +365,8 @@
     for (const s of subs) s.played = s.start + 1.0 < shownTime;
   }, true);
 
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (!msg.lt) return;
+  function onMessage(msg) {
+    if (!msg?.lt) return;
     if (msg.type === 'videoDelay') {
       settings = { sec: msg.sec, auto: msg.auto, screen: msg.screen, subs: msg.subs };
       applyMode();
@@ -385,5 +386,8 @@
       for (const s of subs) s.requested = s.played = false;
       setDelay(0);
     }
-  });
+  }
+  chrome.runtime.onMessage.addListener(onMessage);
+  // Injected after the start (a new page or iframe in the translated tab): fetch the settings.
+  chrome.runtime.sendMessage({ type: 'hello' }).then(onMessage).catch(() => {});
 })();
