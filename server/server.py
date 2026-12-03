@@ -616,8 +616,8 @@ async def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--translator", choices=["local", "claude", "whisper"], default="local",
-                    help="local: Whisper transcribes, Qwen3 (MLX) translates. claude: Whisper "
-                         "transcribes, Claude translates (needs ANTHROPIC_API_KEY). whisper: "
+                    help="local: Qwen3-ASR (or Whisper) transcribes, Qwen3 (MLX) translates. claude: the "
+                         "same speech recognition, Claude translates (needs ANTHROPIC_API_KEY). whisper: "
                          "Whisper translates directly (fastest, worst grammar).")
     ap.add_argument("--topic", default="digital illustration and drawing",
                     help="Course topic, helps the translator pick the right terms.")
@@ -646,7 +646,11 @@ async def main():
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     engine = Engine(args)
-    async with websockets.serve(lambda ws: handle(ws, engine), "127.0.0.1", args.port, max_size=None):
+    # Any web page open in the browser can reach a localhost WebSocket, so only extensions
+    # (and clients that send no Origin, like test_client.py) may connect. 16 MiB fits a 4K frame.
+    origins = [re.compile(r"chrome-extension://[a-p]{32}"), None]
+    async with websockets.serve(lambda ws: handle(ws, engine), "127.0.0.1", args.port,
+                                origins=origins, max_size=16 * 2**20):
         log.info("listening on ws://127.0.0.1:%d", args.port)
         await asyncio.Future()
 
