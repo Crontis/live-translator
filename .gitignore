@@ -2,3 +2,4 @@ server/.venv/
 server/models/
 __pycache__/
 .playwright-mcp/
+.DS_Store

@@ -2,7 +2,7 @@
 
 Replaces the Chinese audio of a video in a browser tab (an online course, a talk, a stream) with live English
 speech, shows English captions, and covers Chinese text in the picture with its translation. Everything runs locally
-on the Mac. No cloud services.
+on the Mac; no cloud services unless you choose the optional `claude` translator.
 
 ![Before and after: Chinese slide and app panels, then the same frame with English text and a caption](docs/demo.gif)
 
@@ -11,7 +11,8 @@ captions the server produced from Chinese speech about the same slide. It has no
 voice instead of the teacher.*
 
 > **Use it for your own viewing only.** Everything stays on your Mac: the tab's audio and frames go to the local
-> server and are discarded once translated, and nothing is recorded, saved or uploaded. Many course and streaming
+> server and are discarded once translated, and nothing is recorded or saved (with `--translator claude`, the
+> Chinese *text* goes to the Anthropic API; audio and frames still stay local). Many course and streaming
 > sites forbid copying or redistributing their content in their terms, so don't use this to record, re-publish or
 > share a translated version of someone else's videos, and check the site's terms if you're unsure.
 
@@ -108,7 +109,7 @@ time per piece):
 
 The clips were spoken by the macOS voice, so they are cleaner than a real lesson; take the numbers as a rough guide.
 
-`--topic "..."` tells the translator what the course is about (default: digital illustration / drawing), so it
+`--topic "..."` tells the translator what the course is about (default: "digital illustration and drawing"), so it
 picks the right terms. Name the software too if you know it, e.g. `--topic "anime illustration in Clip Studio Paint"`.
 
 Other options: `--voice af_heart|af_bella|bf_emma|am_michael|…` (Kokoro voices), `--llm <mlx-lm repo>`,
@@ -157,6 +158,8 @@ afplay out.wav
 - **The picture delay** draws the video on a canvas, so it does not work on DRM-protected video (Netflix and the
   like), where the browser hides the frames. There the English is simply ~2 s behind the picture.
 - **No automated tests.** `server/test_client.py` runs a recording through the server by hand.
+- **Only browser extensions may connect to the server.** It listens on `127.0.0.1` only and refuses WebSocket
+  connections from web pages (checked by their `Origin`), so a site you visit can't use or reset it.
 
 - Speech recognition still mishears now and then (喷枪 → 宽枪, 图层 → 涂层). The translator usually repairs them
   from context. Words that are in the glossary are heard far more reliably, so add the course's own
@@ -172,4 +175,4 @@ afplay out.wav
 ## License
 
 MIT, see [LICENSE](LICENSE). The models it downloads have their own licences: Qwen3 and Qwen3-ASR (Apache-2.0),
-Kokoro (Apache-2.0), Silero VAD (MIT).
+Kokoro (Apache-2.0), Silero VAD (MIT), Whisper (MIT).
