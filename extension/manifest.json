@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Live Translator (zh → en)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Replaces a tab's Chinese audio with live English speech from a local server.",
   "permissions": ["tabCapture", "offscreen", "storage", "activeTab", "scripting", "webNavigation"],
   "host_permissions": ["<all_urls>"],

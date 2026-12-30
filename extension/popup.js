@@ -1,9 +1,10 @@
 const $ = (id) => document.getElementById(id);
-const fields = ['serverUrl', 'originalVolume', 'autoSync', 'maxLag', 'videoDelay', 'videoDelayAuto', 'screenText', 'useSubtitles', 'holdPhrases'];
+const fields = ['serverUrl', 'topic', 'originalVolume', 'autoSync', 'maxLag', 'videoDelay', 'videoDelayAuto', 'screenText', 'useSubtitles', 'holdPhrases'];
 
 function read() {
   return {
     serverUrl: $('serverUrl').value.trim(),
+    topic: $('topic').value.trim(),
     originalVolume: Number($('originalVolume').value),
     autoSync: $('autoSync').checked,
     maxLag: Number($('maxLag').value) || 6,
@@ -25,6 +26,7 @@ async function render() {
   const st = await chrome.runtime.sendMessage({ type: 'status' });
   const s = st.settings;
   $('serverUrl').value = s.serverUrl;
+  $('topic').value = s.topic;
   $('originalVolume').value = s.originalVolume;
   $('ovv').textContent = Math.round(s.originalVolume * 100) + '%';
   $('autoSync').checked = s.autoSync;
@@ -57,4 +59,36 @@ async function render() {
 
 for (const f of fields) $(f).addEventListener('change', save);
 $('originalVolume').addEventListener('input', save);
-render();
+$('copy').onclick = async () => {
+  await navigator.clipboard.writeText($('command').textContent);
+  $('copy').textContent = 'Copied';
+  setTimeout(() => { $('copy').textContent = 'Copy'; }, 1500);
+};
+
+// Asks the server for its state: {state: 'ready' | 'loading' | 'offline', detail}.
+function probe(serverUrl) {
+  return new Promise((resolve) => {
+    let ws;
+    const done = (result) => { clearTimeout(timer); resolve(result); ws?.close(); };
+    const timer = setTimeout(() => done({ state: 'offline' }), 3000);
+    try {
+      ws = new WebSocket(new URL('/status', serverUrl));
+    } catch {
+      done({ state: 'offline' });
+      return;
+    }
+    ws.onmessage = (e) => done(JSON.parse(e.data));
+    ws.onclose = () => done({ state: 'offline' });
+  });
+}
+
+async function watchServer() {
+  const { state, detail } = await probe($('serverUrl').value.trim());
+  $('dot').className = state;
+  $('serverText').textContent = state === 'ready' ? 'Translator is ready'
+    : state === 'loading' ? `Translator is starting: ${detail}…` : 'Translator is not running';
+  $('help').hidden = state !== 'offline';
+  setTimeout(watchServer, 1500);
+}
+
+render().then(watchServer);
