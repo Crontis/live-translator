@@ -9,7 +9,8 @@ Protocol (ws://127.0.0.1:8765):
   client -> server  binary: int16 PCM, 16 kHz mono
                     text:   {"type": "flush"}   finish the current utterance now (video paused)
                             {"type": "reset"}   drop everything queued (seek / stop)
-                            {"type": "config", "hold"}  wait for the rest of unfinished phrases
+                            {"type": "config", "hold", "topic"}  wait for the rest of unfinished
+                                phrases; what the video is about ("" = the server's --topic)
                             {"type": "playlag", "sec"}  English waiting to be played in the browser
                             {"type": "frame", "id", "jpeg"}  video frame (base64) to read text from
                             {"type": "speak", "id", "text", "dur"}  subtitle mode: just synthesize this
@@ -23,6 +24,10 @@ Protocol (ws://127.0.0.1:8765):
                     binary: float32 PCM at "sr", always sent right after its "tts" message
                     text:   {"type": "backlog", "sec"}  seconds of speech waiting to be translated
                     text:   {"type": "log", "msg"}
+  server -> client  text:   {"type": "status", "state": "loading" | "ready", "detail"}
+                            the first message on every connection. While loading, the server then
+                            closes the connection (code 1013) and the client tries again later.
+  ws://127.0.0.1:8765/status only sends that status and closes; the popup uses it.
 """
 
 from __future__ import annotations
@@ -30,23 +35,25 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import errno
 import json
 import logging
 import os
 import re
+import signal
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-import mlx_whisper
 import numpy as np
 import websockets
-from kokoro_onnx import Kokoro
+
+from . import setup
 
 SR = 16_000
 FRAME = 512  # 32 ms, the chunk size Silero VAD expects at 16 kHz
-HERE = Path(__file__).parent
 
 log = logging.getLogger("translator")
 
@@ -232,8 +239,9 @@ class Segmenter:
 class Engine:
     """All model work runs on one dedicated thread (MLX streams are per thread)."""
 
-    def __init__(self, args):
+    def __init__(self, args, report=log.info):
         self.args = args
+        self.report = report  # called with what is being loaded, for the log and the popup
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="models")
         # Kokoro runs on the CPU (ONNX), so it can synthesize while MLX transcribes the next utterance.
         self.tts_pool = ThreadPoolExecutor(1, thread_name_prefix="tts")
@@ -244,7 +252,11 @@ class Engine:
         log.info("engine ready (translator: %s)", args.translator)
 
     def _load(self):
+        from kokoro_onnx import Kokoro
+
         a = self.args
+        self.topic = a.topic
+        setup.fetch_files(a.models_dir, self.report)
         self.glossary = load_glossary(a.glossary)
         # Whisper only reads the last ~220 prompt tokens, so keep the vocabulary list short.
         vocab = ""
@@ -252,9 +264,9 @@ class Engine:
             if len(vocab) + len(zh) > 150:
                 break
             vocab += zh + "、"
-        self.asr_prompt = "以下是普通话的绘画课程讲解。常用词：" + vocab.rstrip("、") + "。"
+        self.asr_prompt = "以下是普通话的课程讲解。常用词：" + vocab.rstrip("、") + "。" if vocab else "以下是普通话的课程讲解。"
         log.info("glossary: %d terms", len(self.glossary))
-        log.info("loading Kokoro from %s", a.kokoro_dir)
+        self.report("Loading the voice")
         if a.vad == "silero":
             self.new_vad()  # fail at startup, not on the first connection, if the model is missing
             log.info("VAD: Silero")
@@ -264,9 +276,9 @@ class Engine:
         import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = min(8, os.cpu_count() or 8)
-        session = ort.InferenceSession(str(a.kokoro_dir / "kokoro-v1.0.onnx"), opts,
+        session = ort.InferenceSession(str(a.models_dir / "kokoro-v1.0.onnx"), opts,
                                        providers=["CPUExecutionProvider"])
-        self.tts = Kokoro.from_session(session, str(a.kokoro_dir / "voices-v1.0.bin"))
+        self.tts = Kokoro.from_session(session, str(a.models_dir / "voices-v1.0.bin"))
         self.llm = None
         if a.translator == "whisper":
             self.whisper_repo = a.whisper_translate_model
@@ -274,37 +286,56 @@ class Engine:
         else:
             self.whisper_repo = a.asr_model
             if a.translator == "local":
-                from translators import LocalTranslator
+                from .translators import LocalTranslator
+                self.report(self._loading("translation model", a.llm))
                 self.llm = LocalTranslator(a.llm, a.topic, self.glossary)
             else:
-                from translators import ClaudeTranslator
+                from .translators import ClaudeTranslator
                 self.llm = ClaudeTranslator(a.claude_model, a.topic, self.glossary)
         self.qwen_asr = None
         if a.translator != "whisper" and "qwen3-asr" in a.asr_model.lower():
             from mlx_audio.stt.utils import load as load_stt
-            log.info("loading speech recognition %s (first run downloads it)", a.asr_model)
+            self.report(self._loading("speech recognition", a.asr_model))
             self.qwen_asr = load_stt(a.asr_model)
             self.hotwords = list(self.glossary)
             self._transcribe(np.zeros(SR, np.float32))
         else:
-            log.info("warming up Whisper %s (first run downloads it)", self.whisper_repo)
+            self.report(self._loading("speech recognition", self.whisper_repo))
             self._whisper(np.zeros(SR, np.float32), "transcribe", None)
         if a.translator == "local":
             self.llm("你好")
             self.llm.reset()
         self._speak("Ready.", 1.0)
 
+    @staticmethod
+    def _loading(what: str, repo: str) -> str:
+        if setup.cached(repo):
+            return f"Loading the {what}"
+        size = setup.REPO_SIZES.get(repo)
+        return f"Downloading the {what} ({f'{size / setup.GB:.1f} GB, ' if size else ''}first start only)"
+
+    def set_topic(self, topic: str):
+        """What the video is about, as entered in the popup; "" falls back to --topic."""
+        topic = topic or self.args.topic
+        if topic == self.topic:
+            return
+        self.topic = topic
+        self.screen_cache.clear()
+        if self.llm:
+            self.llm.set_topic(topic)
+        log.info("topic: %s", topic or "(none)")
+
     def new_vad(self) -> SileroVAD | None:
         """One VAD per connection: Silero keeps a recurrent state."""
         if self.args.vad == "energy":
             return None
-        return SileroVAD(self.args.kokoro_dir / "silero_vad.onnx")
+        return SileroVAD(self.args.models_dir / "silero_vad.onnx")
 
     async def run(self, fn, *args):
         return await asyncio.get_running_loop().run_in_executor(self.pool, fn, *args)
 
     async def read_screen(self, jpeg: bytes) -> list[dict]:
-        from screen import read_text
+        from .screen import read_text
         return await asyncio.get_running_loop().run_in_executor(self.ocr_pool, read_text, jpeg)
 
     async def speak(self, text: str, speed: float):
@@ -320,6 +351,8 @@ class Engine:
     pending_zh = ""  # unfinished phrase waiting to be joined with the next piece
 
     def _whisper(self, audio, task, prompt):
+        import mlx_whisper
+
         res = mlx_whisper.transcribe(
             audio,
             path_or_hf_repo=self.whisper_repo,
@@ -459,7 +492,8 @@ async def handle(ws, engine: Engine):
                 parts, merged = [item.audio], 1
                 while not queue.empty() and queue._queue[0].gen == gen and \
                         sum(len(p) for p in parts) / SR + queue._queue[0].dur <= MERGE_MAX:
-                    parts += [GAP, queue.get_nowait().audio]
+                    last = queue.get_nowait()
+                    parts += [GAP, last.audio]
                     merged += 1
                 if merged > 1:
                     item = Segment(np.concatenate(parts), item.gen)
@@ -588,6 +622,8 @@ async def handle(ws, engine: Engine):
             elif data.get("type") == "config":
                 hold = bool(data.get("hold", False))
                 log.info("hold unfinished phrases: %s", hold)
+                topic = " ".join(str(data.get("topic") or "").split())[:200]
+                await engine.run(engine.set_topic, topic)
             elif data.get("type") == "speak":
                 cues.put_nowait((data.get("id"), str(data.get("text", "")), float(data.get("dur", 3.0))))
             elif data.get("type") == "frame":
@@ -612,20 +648,67 @@ async def handle(ws, engine: Engine):
         log.info("client disconnected")
 
 
-async def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+class Server:
+    """Listens from the first second, so the popup can show what is still loading."""
+
+    def __init__(self, args):
+        self.args = args
+        self.engine: Engine | None = None
+        self.detail = "Starting"
+
+    def report(self, detail: str):  # called from the model thread
+        self.detail = detail
+        log.info("%s", detail)
+
+    async def on_connect(self, ws):
+        engine = self.engine
+        try:
+            await ws.send(json.dumps({"type": "status", "state": "ready" if engine else "loading",
+                                      "detail": "" if engine else self.detail}))
+            if ws.request.path == "/status":
+                return
+            if engine is None:
+                await ws.close(1013, "still loading")
+                return
+        except websockets.ConnectionClosed:
+            return
+        await handle(ws, engine)
+
+    async def run(self):
+        # Any web page open in the browser can reach a localhost WebSocket, so only extensions
+        # (and clients that send no Origin, like test_client.py) may connect. 16 MiB fits a 4K frame.
+        origins = [re.compile(r"chrome-extension://[a-p]{32}"), None]
+        try:
+            server = await websockets.serve(self.on_connect, "127.0.0.1", self.args.port,
+                                            origins=origins, max_size=16 * 2**20)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE:
+                raise
+            raise setup.SetupError(f"Port {self.args.port} is in use. Is Live Translator already running?") from e
+        # Exit at once: a normal shutdown would wait for a model download or load to finish.
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            asyncio.get_running_loop().add_signal_handler(sig, os._exit, 0)
+        async with server:
+            self.engine = await asyncio.to_thread(Engine, self.args, self.report)
+            log.info("Ready on ws://127.0.0.1:%d. Click the extension in Chrome to translate a tab; "
+                     "Ctrl+C here stops the server.", self.args.port)
+            await asyncio.Future()
+
+
+def parse_args():
+    ap = argparse.ArgumentParser(prog="live-translator", description="Live Chinese-to-English speech "
+                                 "translation server for the Live Translator browser extension.")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--translator", choices=["local", "claude", "whisper"], default="local",
                     help="local: Qwen3-ASR (or Whisper) transcribes, Qwen3 (MLX) translates. claude: the "
                          "same speech recognition, Claude translates (needs ANTHROPIC_API_KEY). whisper: "
                          "Whisper translates directly (fastest, worst grammar).")
-    ap.add_argument("--topic", default="digital illustration and drawing",
-                    help="Course topic, helps the translator pick the right terms.")
-    local_glossary = HERE / "glossary.local.tsv"
-    ap.add_argument("--glossary", type=Path,
-                    default=local_glossary if local_glossary.exists() else HERE / "glossary.tsv",
-                    help="Tab-separated Chinese/English terms for Whisper and the translator "
-                         "(default: glossary.local.tsv if it exists, else glossary.tsv).")
+    ap.add_argument("--topic", default="",
+                    help="What the videos are about, helps the translator pick the right terms. The topic "
+                         "entered in the extension's popup wins over this one.")
+    ap.add_argument("--glossary", default=str(setup.USER_GLOSSARY),
+                    help="Tab-separated Chinese/English terms for the speech recognition and the translator, "
+                         "or 'art' for the included digital painting glossary (default: %(default)s, if it exists).")
     ap.add_argument("--asr-model", default="mlx-community/Qwen3-ASR-0.6B-8bit",
                     help="Speech recognition: a Qwen3-ASR model (mlx-audio) or an MLX Whisper model, "
                          "e.g. mlx-community/Qwen3-ASR-1.7B-8bit or mlx-community/whisper-large-v3-turbo.")
@@ -634,8 +717,8 @@ async def main():
     ap.add_argument("--whisper-translate-model", default="mlx-community/whisper-large-v3-mlx",
                     help="Used with --translator whisper. *-turbo models cannot translate.")
     ap.add_argument("--voice", default="af_heart", help="Kokoro voice, e.g. af_heart, am_michael, bf_emma")
-    ap.add_argument("--kokoro-dir", type=Path, default=HERE / "models",
-                    help="Folder with the Kokoro and Silero VAD model files.")
+    ap.add_argument("--models-dir", "--kokoro-dir", type=Path, default=setup.MODELS_DIR,
+                    help="Folder for the voice and speech detection files (default: %(default)s).")
     ap.add_argument("--min-silence", type=float, default=0.25,
                     help="Seconds of pause that end a piece. Shorter: speech starts sooner, more fragments.")
     ap.add_argument("--max-len", type=float, default=5.0,
@@ -643,17 +726,31 @@ async def main():
     ap.add_argument("--vad", choices=["silero", "energy"], default="silero",
                     help="silero: neural speech detector, ignores music and noise. energy: loudness threshold.")
     args = ap.parse_args()
+    if args.glossary == "art":
+        args.glossary = setup.ART_GLOSSARY
+    else:
+        args.glossary = Path(args.glossary).expanduser()
+        if args.glossary != setup.USER_GLOSSARY and not args.glossary.exists():
+            ap.error(f"glossary not found: {args.glossary}")
+    return args
 
+
+def cli():
+    args = parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
-    engine = Engine(args)
-    # Any web page open in the browser can reach a localhost WebSocket, so only extensions
-    # (and clients that send no Origin, like test_client.py) may connect. 16 MiB fits a 4K frame.
-    origins = [re.compile(r"chrome-extension://[a-p]{32}"), None]
-    async with websockets.serve(lambda ws: handle(ws, engine), "127.0.0.1", args.port,
-                                origins=origins, max_size=16 * 2**20):
-        log.info("listening on ws://127.0.0.1:%d", args.port)
-        await asyncio.Future()
+    for noisy in ("httpx", "httpx2", "websockets"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    try:
+        setup.check_mac(args.translator == "local")
+        repos = {"local": [args.asr_model, args.llm], "claude": [args.asr_model],
+                 "whisper": [args.whisper_translate_model]}[args.translator]
+        setup.check_disk(args.models_dir, repos)
+        asyncio.run(Server(args).run())
+    except setup.SetupError as e:
+        sys.exit(f"Error: {e}")
+    except KeyboardInterrupt:
+        pass
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    cli()

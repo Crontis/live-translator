@@ -685,16 +685,18 @@ wheels = [
 ]
 
 [[package]]
-name = "live-translator-server"
-version = "0.1.0"
-source = { virtual = "." }
+name = "live-translator"
+version = "0.2.0"
+source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "huggingface-hub" },
     { name = "kokoro-onnx" },
     { name = "mlx-audio" },
     { name = "mlx-lm" },
     { name = "mlx-whisper" },
     { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "pyobjc-framework-vision" },
     { name = "soundfile" },
     { name = "websockets" },
@@ -702,15 +704,17 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.15.0" },
-    { name = "kokoro-onnx", specifier = ">=0.6.1" },
-    { name = "mlx-audio", specifier = ">=0.6.9" },
-    { name = "mlx-lm", specifier = ">=0.32.2" },
-    { name = "mlx-whisper", specifier = ">=0.4.3" },
-    { name = "numpy", specifier = ">=2.5.5" },
-    { name = "pyobjc-framework-vision", specifier = ">=13.1" },
-    { name = "soundfile", specifier = ">=0.14.0" },
-    { name = "websockets", specifier = ">=17.4" },
+    { name = "anthropic", specifier = ">=2.15.0,<3" },
+    { name = "huggingface-hub", specifier = ">=2.5.0,<3" },
+    { name = "kokoro-onnx", specifier = ">=0.6.1,<0.7" },
+    { name = "mlx-audio", specifier = ">=0.6.9,<0.7" },
+    { name = "mlx-lm", specifier = ">=0.32.2,<0.33" },
+    { name = "mlx-whisper", specifier = ">=0.4.3,<0.5" },
+    { name = "numpy", specifier = ">=2.5.5,<3" },
+    { name = "onnxruntime", specifier = ">=1.32.0,<2" },
+    { name = "pyobjc-framework-vision", specifier = ">=13.1,<14" },
+    { name = "soundfile", specifier = ">=0.14.0,<0.15" },
+    { name = "websockets", specifier = ">=17.4,<18" },
 ]
 
 [[package]]
