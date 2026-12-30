@@ -70,20 +70,50 @@ Chrome tab ──tabCapture──▶ offscreen doc ──16 kHz PCM / WebSocket�
   picture holds still for N seconds. Pausing stops the picture N seconds later, on the paused frame. It keeps N
   seconds of frames at up to 1280 px wide in memory (~110 MB per second of delay). 0 turns it off.
 
-## Setup
+## Install
 
-Requires Apple Silicon (MLX), `uv`, and `ffmpeg`.
+You need a Mac with Apple Silicon (M1 or newer), 16 GB of memory or more, about 7 GB of free disk space, and Chrome.
+
+**1. The translator.** Open the Terminal app and run these two commands. The first installs
+[uv](https://docs.astral.sh/uv/), which brings its own Python; skip it if you have uv.
 
 ```sh
-cd server
-uv sync
-# Kokoro TTS model files (~340 MB) and Silero VAD (2 MB)
-mkdir -p models
-curl -L -o models/silero_vad.onnx  https://github.com/snakers4/silero-vad/raw/v5.1.2/src/silero_vad/data/silero_vad.onnx
-curl -L -o models/kokoro-v1.0.onnx https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
-curl -L -o models/voices-v1.0.bin  https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
-uv run server.py            # first start downloads Qwen3-ASR 0.6B (~1 GB) and Qwen3-8B (~4.6 GB)
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
+
+Open a new Terminal window, then:
+
+```sh
+uv tool install --python 3.12 "git+https://github.com/Crontis/live-translator#subdirectory=server"
+```
+
+**2. The extension.** Download `live-translator-extension.zip` from the
+[latest release](https://github.com/Crontis/live-translator/releases/latest) and unzip it into a folder you keep.
+Open `chrome://extensions`, switch on *Developer mode* (top right), click *Load unpacked* and select that folder.
+
+**Update:** run `uv tool upgrade live-translator`, replace the contents of the extension folder with the new zip, and
+click the reload arrow on the extension in `chrome://extensions`.
+
+**Uninstall:** run `uv tool uninstall live-translator`, remove the extension, and delete
+`~/Library/Application Support/live-translator` and the `models--mlx-community--Qwen3-*` folders in
+`~/.cache/huggingface/hub`.
+
+## Use
+
+1. Run `live-translator` in the Terminal app and leave the window open. The first start downloads the models
+   (about 6 GB); later starts take a few seconds.
+2. Open the video and click the extension icon. The dot at the top turns green when the translator is ready.
+3. Enter what the video is about (e.g. `cooking`, or `anime illustration in Clip Studio Paint`), so the translator
+   picks the right terms. Name the software too if you know it.
+4. Click **Translate this tab** and press play. Click the icon again → **Stop translating** to get the original audio
+   back.
+
+Press Ctrl+C in the Terminal window to stop the translator and free its memory. Its log prints every utterance with its
+translation and timings.
+
+## Options
+
+`live-translator --help` lists all of them.
 
 ### Translation modes (`--translator`)
 
@@ -93,9 +123,10 @@ uv run server.py            # first start downloads Qwen3-ASR 0.6B (~1 GB) and Q
 | `claude` | same, Claude translates (needs `ANTHROPIC_API_KEY`) | best | network dependent |
 | `whisper` | Whisper large-v3 translates directly | literal, weak grammar | ~1–2.5 s |
 
-`server/glossary.tsv` holds Chinese → English terms. The one included is an example for digital painting
-(tools, blend modes, lighting and perspective vocabulary). Put your own subject's terms in `server/glossary.local.tsv`
-(same format, ignored by git); the server uses that file instead when it exists, or pass `--glossary <file>`. Speech recognition gets
+**Glossary.** For terms the translator gets wrong, create
+`~/Library/Application Support/live-translator/glossary.tsv` with one Chinese term, a tab and the English term per line
+(or pass `--glossary <file>`). `--glossary art` uses the included example for digital painting (tools, blend modes,
+lighting and perspective vocabulary). Speech recognition gets
 the Chinese terms as expected vocabulary, and the translator must use the English term whenever the Chinese one occurs.
 
 `--asr-model` picks the speech recognition. Compared on test clips (M1 Max, error rate on clean speech / with music,
@@ -109,8 +140,7 @@ time per piece):
 
 The clips were spoken by the macOS voice, so they are cleaner than a real lesson; take the numbers as a rough guide.
 
-`--topic "..."` tells the translator what the course is about (default: "digital illustration and drawing"), so it
-picks the right terms. Name the software too if you know it, e.g. `--topic "anime illustration in Clip Studio Paint"`.
+`--topic "..."` sets the topic used when the popup's field is empty.
 
 Other options: `--voice af_heart|af_bella|bf_emma|am_michael|…` (Kokoro voices), `--llm <mlx-lm repo>`,
 `--asr-model <mlx whisper repo>`, `--claude-model`, `--port`, `--vad silero|energy` (speech detector, see Limits).
@@ -127,17 +157,17 @@ together with it. The sentences come out right, but those sentences are heard 4�
 
 If the English is choppy or wrong at the cuts, try `--min-silence 0.35 --max-len 8`.
 
-Load the extension: `chrome://extensions` → *Developer mode* → *Load unpacked* → select `extension/`.
+## Development
 
-## Use
+From a git checkout, `uv run live-translator` in `server/` starts the server; models and your glossary
+(`glossary.local.tsv`) then stay in `server/`. Load the extension unpacked from `extension/`.
 
-1. Start the server (`uv run server.py` in `server/`) and wait for `listening on ws://127.0.0.1:8765`.
-2. Open the lesson, click the extension icon → **Translate this tab**, and press play.
-3. Click the icon again → **Stop translating** to get the original audio back.
+To release, set the same version in `extension/manifest.json` and `server/pyproject.toml`, and push a tag `vX.Y.Z`.
+A workflow then creates the GitHub release with the extension zip.
 
-The server log prints every utterance with its translation and timings.
+### Test without a browser
 
-## Test without a browser
+Needs `ffmpeg`, and a running server.
 
 ```sh
 say -v Tingting -o zh.aiff "大家好，欢迎来到这节课。今天我们要学习如何画人物的头部。"
@@ -150,8 +180,8 @@ afplay out.wav
 - **Apple Silicon Macs only.** Speech recognition and translation run on MLX and on-screen text is read with Apple
   Vision, neither of which exists on Windows, Linux or Intel Macs. It was built and measured on an M1 Max with 32 GB;
   the models need about 7 GB of memory, and slower chips add delay.
-- **Chrome (or another Chromium browser) only**, and the extension is loaded unpacked from `extension/`; it is not in
-  the Chrome Web Store.
+- **Chrome (or another Chromium browser) only**, and the extension is loaded unpacked; it is not in the Chrome
+  Web Store, so it does not update itself.
 - **Chinese to English only.** The prompts, glossary and text detection are written for that pair.
 - **Subtitle mode** only finds subtitle files whose address contains `/subtitle/` and ends in `.srt` or `.vtt`, which
   is how the players it was tested with load them. Other players fall back to live translation. The extension only
