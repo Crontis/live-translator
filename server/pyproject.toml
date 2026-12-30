@@ -1,19 +1,33 @@
 [project]
-name = "live-translator-server"
-version = "0.1.0"
+name = "live-translator"
+version = "0.2.0"
 description = "Local server for the live Chinese-to-English speech translator"
+license = "MIT"
 authors = [
     { name = "crontis", email = "dev@crontis.net" }
 ]
 requires-python = ">=3.12"
+# `uv tool install` ignores uv.lock, so packages that change quickly are capped here.
 dependencies = [
-    "anthropic>=2.15.0",
-    "kokoro-onnx>=0.6.1",
-    "mlx-audio>=0.6.9",
-    "mlx-lm>=0.32.2",
-    "mlx-whisper>=0.4.3",
-    "numpy>=2.5.5",
-    "pyobjc-framework-vision>=13.1",
-    "soundfile>=0.14.0",
-    "websockets>=17.4",
+    "anthropic>=2.15.0,<3",
+    "huggingface-hub>=2.5.0,<3",
+    "kokoro-onnx>=0.6.1,<0.7",
+    "mlx-audio>=0.6.9,<0.7",
+    "mlx-lm>=0.32.2,<0.33",
+    "mlx-whisper>=0.4.3,<0.5",
+    "numpy>=2.5.5,<3",
+    "onnxruntime>=1.32.0,<2",
+    "pyobjc-framework-vision>=13.1,<14",
+    "soundfile>=0.14.0,<0.15",
+    "websockets>=17.4,<18",
 ]
+
+[project.scripts]
+live-translator = "live_translator.server:cli"
+
+[build-system]
+requires = ["hatchling>=1.32,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["live_translator"]

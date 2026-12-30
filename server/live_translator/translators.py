@@ -13,7 +13,7 @@ from collections import deque
 
 log = logging.getLogger("translator")
 
-SYSTEM = """You are the live dubbing translator for an online video course. The teacher speaks \
+SYSTEM = """You are the live dubbing translator for an online video, often a course. The teacher speaks \
 Chinese; you turn each new piece of their speech into natural, fluent spoken English that a \
 voice actor will read aloud immediately.
 
@@ -24,8 +24,8 @@ may contain wrong homophones; infer what the teacher meant from context.
 naturally; do not repeat what was already translated.
 - Write the way a native English teacher would say it: clear grammar, short sentences, \
 no word-for-word translation. Use the standard English terms of the field.
-- Use the usual English names of painting-software tools, blending modes and art concepts \
-(e.g. airbrush, Multiply, clipping mask, line art), and the required terms when given.
+- Use the usual English names of the tools, menus and concepts of the course topic, and the \
+required terms when given.
 - Drop pure filler (嗯, 啊, 那个, 就是说, 对吧) unless it carries meaning.
 - Output only the English for the new piece. No quotes, notes, Chinese, or explanations. \
 If the piece contains nothing worth saying, output nothing."""
@@ -66,7 +66,7 @@ Examples:
 接下来画眼睛 -> OK"""
 
 
-SCREEN = """You translate Chinese text that appears on screen in a video course about {topic}: \
+SCREEN = """You translate Chinese text that appears on screen in a video{topic}: \
 software menus and panel names, titles, slide text and handwritten notes. Translate each numbered \
 line into concise English, the way it would appear in the English version of the software or \
 slides (e.g. 图层 -> Layers, 不透明度 -> Opacity, 滤镜 -> Filter, 文件 编辑 -> File Edit). Keep it \
@@ -87,13 +87,17 @@ class LocalTranslator:
 
         log.info("loading translation LLM %s", repo)
         self.model, self.tok = load(repo)
-        self.system = SYSTEM + (f"\n\nCourse topic: {topic}" if topic else "")
-        self.topic = topic
+        self.set_topic(topic)
         self.glossary = glossary
         self.max_turns, self.keep_turns = max_turns, keep_turns
         self.history: list[tuple[str, str]] = []  # (user turn, english)
         self.cache = None
         self.cached: list[int] = []  # tokens whose keys/values are in self.cache
+
+    def set_topic(self, topic: str):
+        self.topic = topic
+        self.system = SYSTEM + (f"\n\nCourse topic: {topic}" if topic else "")
+        self.screen_kv = None  # holds the on-screen text instructions, which name the topic
 
     def _messages(self, turn: str) -> list[dict]:
         msgs = [{"role": "system", "content": self.system}]
@@ -176,19 +180,19 @@ class LocalTranslator:
         terms = [f"{k} = {v}" for k, v in self.glossary.items() if any(k in l for l in lines)]
         user = ("Required terms:\n" + "\n".join(terms) + "\n\n" if terms else "") + \
             "\n".join(f"{i + 1}. {l}" for i, l in enumerate(lines))
-        system = SCREEN.format(topic=self.topic or "drawing and painting")
+        system = SCREEN.format(topic=f" about {self.topic}" if self.topic else "")
         tokens = list(self.tok.apply_chat_template(
             [{"role": "system", "content": system}, {"role": "user", "content": user}],
             add_generation_prompt=True, tokenize=True, enable_thinking=False,
         ))
-        if getattr(self, "screen_cache", None) is None:
+        if self.screen_kv is None:
             self.screen_prefix = tokens.index(self.tok.convert_tokens_to_ids("<|im_start|>"), 1)
-            self.screen_cache = make_prompt_cache(self.model)
+            self.screen_kv = make_prompt_cache(self.model)
         else:  # keep only the instructions from the last call
-            trim_prompt_cache(self.screen_cache, self.screen_cache[0].offset - self.screen_prefix)
+            trim_prompt_cache(self.screen_kv, self.screen_kv[0].offset - self.screen_prefix)
         out = ""
-        for r in stream_generate(self.model, self.tok, prompt=tokens[self.screen_prefix if self.screen_cache[0].offset else 0:],
-                                 max_tokens=30 * len(lines) + 20, prompt_cache=self.screen_cache):
+        for r in stream_generate(self.model, self.tok, prompt=tokens[self.screen_prefix if self.screen_kv[0].offset else 0:],
+                                 max_tokens=30 * len(lines) + 20, prompt_cache=self.screen_kv):
             out += r.text
         out = clean(out)
         result = [""] * len(lines)
@@ -215,6 +219,9 @@ class ClaudeTranslator:
         self.glossary = glossary
         self.history: deque = deque(maxlen=context)
         log.info("using Claude %s for translation", model)
+
+    def set_topic(self, topic: str):
+        self.topic = topic
 
     def __call__(self, zh: str) -> str:
         try:
