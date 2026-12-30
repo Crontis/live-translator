@@ -496,7 +496,7 @@ async def handle(ws, engine: Engine):
                     parts += [GAP, last.audio]
                     merged += 1
                 if merged > 1:
-                    item = Segment(np.concatenate(parts), item.gen)
+                    item = Segment(np.concatenate(parts), item.gen, last.t)
                 await report_backlog()
                 g, dur = item.gen, item.dur + held_dur
                 t_end = held_t if held_dur else item.t
