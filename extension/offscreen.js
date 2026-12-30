@@ -74,24 +74,25 @@ function applySettings(settings) {
 
 let sentConfig = null;
 function sendConfig(force) {
-  const msg = JSON.stringify({ type: 'config', hold: !!cfg.holdPhrases });
+  const msg = JSON.stringify({ type: 'config', hold: !!cfg.holdPhrases, topic: cfg.topic || '' });
   if (ws?.readyState !== WebSocket.OPEN || (msg === sentConfig && !force)) return;
   ws.send(msg);
   sentConfig = msg;
 }
 
 function connect() {
+  let loading = null; // what the server is still loading, if it says so
   ws = new WebSocket(cfg.serverUrl);
   ws.binaryType = 'arraybuffer';
-  ws.onopen = () => {
-    sendConfig(true);
-    send({ type: 'caption', text: '▶ translator connected', system: true });
-  };
+  ws.onopen = () => sendConfig(true);
   ws.onmessage = (e) => {
     if (typeof e.data === 'string') {
       const m = JSON.parse(e.data);
       if (m.type === 'tts') pendingHeader = m;
-      else if (m.type === 'backlog') backlog = m.sec;
+      else if (m.type === 'status') {
+        if (m.state === 'ready') send({ type: 'caption', text: '▶ translator connected', system: true });
+        else loading = m.detail;
+      } else if (m.type === 'backlog') backlog = m.sec;
       else if (m.type === 'screen') send({ type: 'screen', id: m.id, items: m.items });
       return;
     }
@@ -101,7 +102,12 @@ function connect() {
   };
   ws.onclose = () => {
     if (stopping) return;
-    send({ type: 'caption', text: `⚠ translator server not reachable at ${cfg.serverUrl}, retrying…`, system: true });
+    send({
+      type: 'caption',
+      system: true,
+      text: loading != null ? `⏳ translator is starting: ${loading}…`
+        : '⚠ translator is not running. Start it with "live-translator" in the Terminal app',
+    });
     reconnectTimer = setTimeout(connect, 2000);
   };
 }

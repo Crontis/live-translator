@@ -2,6 +2,7 @@
 const state = { running: false, tabId: null, pictureDelay: null, subtitles: 0 };
 const DEFAULTS = {
   serverUrl: 'ws://127.0.0.1:8765',
+  topic: '',           // what the video is about, for the translator ('' = the server's --topic)
   originalVolume: 0,   // 0..1, how much of the Chinese audio stays audible
   autoSync: true,      // pause the video while the translation lags behind
   maxLag: 6,           // seconds of queued English before the video is paused
