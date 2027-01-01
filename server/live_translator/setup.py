@@ -8,7 +8,7 @@ import platform
 import shutil
 import subprocess
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 log = logging.getLogger("translator")
@@ -37,6 +37,11 @@ FILES = {
         KOKORO + "kokoro-v1.0.onnx",
         325_532_387, "7d5df8ecf7d4b1878015a32686053fd0eebe2bc377234608764cc0ef3636a6c5"),
 }
+VOICE_FILES = ["voices-v1.0.bin", "kokoro-v1.0.onnx"]  # both modes
+LIVE_FILES = ["silero_vad.onnx"]  # live translation only
+LIVE_INSTALL = ("uv sync --extra live" if CHECKOUT else
+                'uv tool install --python 3.12 "live-translator[live] @ '
+                'git+https://github.com/Crontis/live-translator#subdirectory=server"')
 # Approximate download sizes of the default Hugging Face models, for the disk space check.
 REPO_SIZES = {
     "mlx-community/Qwen3-ASR-0.6B-8bit": 1.0 * GB,
@@ -50,7 +55,7 @@ class SetupError(Exception):
 
 def check_mac(local_llm: bool):
     if platform.system() != "Darwin" or platform.machine() != "arm64":
-        raise SetupError("Live Translator needs a Mac with Apple Silicon (M1 or newer), and a native "
+        raise SetupError("Live translation needs a Mac with Apple Silicon (M1 or newer), and a native "
                          "(not Rosetta) Python.")
     memory = int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"]))
     if local_llm and memory < MIN_MEMORY:
@@ -65,27 +70,31 @@ def cached(repo: str) -> bool:
     return Path(repo).exists() or isinstance(try_to_load_from_cache(repo, "config.json"), str)
 
 
-def check_disk(models_dir: Path, repos: list[str]):
-    from huggingface_hub.constants import HF_HUB_CACHE
+def check_disk(models_dir: Path, names: Iterable[str], repos: list[str]):
+    hub = models_dir
+    if repos:
+        from huggingface_hub.constants import HF_HUB_CACHE
+        hub = Path(HF_HUB_CACHE)
 
     def free(path: Path) -> int:
         while not path.exists():
             path = path.parent
         return shutil.disk_usage(path).free
 
-    files = sum(size for name, (_, size, _) in FILES.items() if not (models_dir / name).exists())
+    files = sum(FILES[name][1] for name in names if not (models_dir / name).exists())
     models = sum(REPO_SIZES.get(r, 0) for r in repos if not cached(r))
     # Both folders are normally on the same disk, so each has to fit the whole download.
-    if files + models and min(free(models_dir), free(Path(HF_HUB_CACHE))) < files + models + GB:
+    if files + models and min(free(models_dir), free(hub)) < files + models + GB:
         raise SetupError(f"Not enough disk space: the models need {(files + models) / GB:.1f} GB "
                          "plus 1 GB to spare.")
 
 
-def fetch_files(models_dir: Path, report: Callable[[str], None]):
+def fetch_files(models_dir: Path, names: Iterable[str], report: Callable[[str], None]):
     """Downloads the missing voice and speech detection files. A file only gets its final name
     once its checksum is right, so an interrupted download is simply repeated."""
     models_dir.mkdir(parents=True, exist_ok=True)
-    for name, (url, size, sha256) in FILES.items():
+    for name in names:
+        url, size, sha256 = FILES[name]
         path = models_dir / name
         if path.exists():
             continue

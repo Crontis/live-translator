@@ -16,7 +16,16 @@ async def main():
                          capture_output=True, check=True).stdout
     pcm += b"\0" * 32000 * 2  # 2 s of trailing silence closes the last utterance
     out, sr = [], 24000
-    async with websockets.connect(a.url, max_size=None) as ws:
+    while True:  # the first live connection makes the server load its models
+        async with websockets.connect(a.url + "/status?mode=live") as ws:
+            status = json.loads(await ws.recv())
+        if status["state"] == "ready":
+            break
+        print(status["state"], status["detail"])
+        if status["state"] != "loading":
+            return
+        await asyncio.sleep(2)
+    async with websockets.connect(a.url + "/live", max_size=None) as ws:
         async def recv():
             nonlocal sr
             hdr = None

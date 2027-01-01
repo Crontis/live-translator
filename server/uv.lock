@@ -686,36 +686,47 @@ wheels = [
 
 [[package]]
 name = "live-translator"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
+    { name = "kokoro-onnx" },
+    { name = "numpy" },
+    { name = "onnxruntime" },
+    { name = "websockets" },
+]
+
+[package.optional-dependencies]
+live = [
     { name = "anthropic" },
     { name = "huggingface-hub" },
-    { name = "kokoro-onnx" },
     { name = "mlx-audio" },
     { name = "mlx-lm" },
     { name = "mlx-whisper" },
-    { name = "numpy" },
-    { name = "onnxruntime" },
     { name = "pyobjc-framework-vision" },
+]
+
+[package.dev-dependencies]
+dev = [
     { name = "soundfile" },
-    { name = "websockets" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "anthropic", specifier = ">=2.15.0,<3" },
-    { name = "huggingface-hub", specifier = ">=2.5.0,<3" },
+    { name = "anthropic", marker = "extra == 'live'", specifier = ">=2.15.0,<3" },
+    { name = "huggingface-hub", marker = "extra == 'live'", specifier = ">=2.5.0,<3" },
     { name = "kokoro-onnx", specifier = ">=0.6.1,<0.7" },
-    { name = "mlx-audio", specifier = ">=0.6.9,<0.7" },
-    { name = "mlx-lm", specifier = ">=0.32.2,<0.33" },
-    { name = "mlx-whisper", specifier = ">=0.4.3,<0.5" },
-    { name = "numpy", specifier = ">=2.5.5,<3" },
+    { name = "mlx-audio", marker = "extra == 'live'", specifier = ">=0.6.9,<0.7" },
+    { name = "mlx-lm", marker = "extra == 'live'", specifier = ">=0.32.2,<0.33" },
+    { name = "mlx-whisper", marker = "extra == 'live'", specifier = ">=0.4.3,<0.5" },
+    { name = "numpy", specifier = ">=2.5.5,<2.6" },
     { name = "onnxruntime", specifier = ">=1.32.0,<2" },
-    { name = "pyobjc-framework-vision", specifier = ">=13.1,<14" },
-    { name = "soundfile", specifier = ">=0.14.0,<0.15" },
+    { name = "pyobjc-framework-vision", marker = "extra == 'live'", specifier = ">=13.1,<14" },
     { name = "websockets", specifier = ">=17.4,<18" },
 ]
+provides-extras = ["live"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "soundfile", specifier = ">=0.14.0,<0.15" }]
 
 [[package]]
 name = "llvmlite"

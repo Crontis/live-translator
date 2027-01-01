@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "Live Translator (zh → en)",
-  "version": "0.2.0",
-  "description": "Replaces a tab's Chinese audio with live English speech from a local server.",
-  "permissions": ["tabCapture", "offscreen", "storage", "activeTab", "scripting", "webNavigation"],
+  "version": "0.3.0",
+  "description": "Speaks a video's English subtitles, or translates its Chinese speech live with a local server.",
+  "permissions": ["tabCapture", "offscreen", "storage", "activeTab", "scripting", "webNavigation", "webRequest", "tts"],
   "host_permissions": ["<all_urls>"],
   "action": { "default_popup": "popup.html", "default_title": "Live Translator" },
   "background": { "service_worker": "background.js" }

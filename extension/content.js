@@ -1,6 +1,8 @@
 // Injected by background.js into every frame of the tab being translated (nowhere else).
 // Frames that contain a <video> show the English captions and obey pause/play requests from
-// the translator; any frame reports seeks so queued speech is dropped.
+// the translator. Live mode: shows the picture late and reports seeks, so queued speech is
+// dropped. Subtitles mode: finds the English subtitles of the video and reports them together
+// with the playback position; the offscreen document speaks them on time.
 (() => {
   if (window.__liveTranslator) return;
   window.__liveTranslator = true;
@@ -9,8 +11,12 @@
   const hookVideo = (v) => {
     if (v.__ltHooked) return;
     v.__ltHooked = true;
-    v.addEventListener('seeking', () => chrome.runtime.sendMessage({ type: 'seeked' }).catch(() => {}));
+    v.addEventListener('seeking', () => {
+      if (settings?.mode === 'live') chrome.runtime.sendMessage({ type: 'seeked' }).catch(() => {});
+    });
   };
+  // Started by hand while the extension had it paused: from now on it is the user's again.
+  document.addEventListener('play', (e) => { e.target.__ltAutoPaused = false; }, true);
   const hookAll = () => videos().forEach(hookVideo);
   hookAll();
   new MutationObserver(hookAll).observe(document.documentElement, { childList: true, subtree: true });
@@ -18,6 +24,7 @@
   let box = null;
   let hideTimer = null;
   function caption(text, duration, system) {
+    if (!system && !settings?.captions) return;
     const v = videos().find((x) => x.offsetWidth > 0);
     if (!v && !(window === top && system)) return;
     if (!box) {
@@ -53,7 +60,7 @@
       view.screen = !!screen;
       return;
     }
-    const v = videos().filter((x) => x.offsetWidth > 0).sort((a, b) => b.offsetWidth - a.offsetWidth)[0];
+    const v = mainVideo();
     if (v) { view = delayedView(v, sec * 1000); view.auto = !!auto; view.screen = !!screen; }
   }
 
@@ -155,6 +162,12 @@
       if (!pending || msg.id !== pending.id) return;
       const { t, thumb, full } = pending;
       pending = null;
+      if (msg.retry) { // the translator is not ready yet: read this picture again in 2.5 s
+        full?.close();
+        lastThumb = null;
+        lastRead = performance.now() + 1500;
+        return;
+      }
       const items = (msg.items || []).map((it) => ({ ...it, ...boxColors(full, it.box) }));
       full.close();
       results.push({ t, thumb, items });
@@ -260,134 +273,171 @@
     return api;
   }
 
-  // ---- Subtitle mode -------------------------------------------------------------------
-  // Many course players load professional English subtitles (an .srt or .vtt file).
-  // When the option is on and this frame's player loaded English subtitles, those are
-  // spoken instead of translating the teacher live: each sentence is synthesized ahead of
-  // time and played when the picture reaches its timestamp. Lessons without subtitles fall
-  // back to live translation.
-  const SUB_URL = /\/subtitle\/.+\.(srt|vtt)(\?|$)/i;
-  let settings = null; // last {sec, auto, screen, subs} from the extension; null = not translating
-  let subs = []; // sentences {id, start, end, text, requested, played}
-  let subsFile = 0;
-  let subsTimer = 0;
+  // ---- Subtitles mode ------------------------------------------------------------------
+  let settings = null; // last {mode, sec, auto, screen, captions} from the extension; null = off
+  const files = new Map(); // url -> {url, text, raw (all cues), cues (English) or null, at, video, usedFor}
+  const revealed = new Set(); // text tracks switched on here so that the browser loads them
+  let list = { key: null, sentences: [] }; // what was last sent to the offscreen document
+  let timer = 0;
+  let scanned = 0;
+  let clockVideo = null;
 
-  function parseSubs(txt) {
-    const t = (h, m, s, ms) => (Number(h || 0) * 3600 + Number(m) * 60 + Number(s) + Number(ms) / 1000);
-    const cues = [];
-    for (const block of txt.replace(/\r/g, '').split(/\n\s*\n/)) {
-      const m = block.match(/(?:(\d+):)?(\d+):(\d+)[,.](\d+)\s*-->\s*(?:(\d+):)?(\d+):(\d+)[,.](\d+)/);
-      if (!m) continue;
-      const text = block.slice(block.indexOf(m[0]) + m[0].length).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-      if (text) cues.push({ start: t(m[1], m[2], m[3], m[4]), end: t(m[5], m[6], m[7], m[8]), text });
+  // The video to follow: the largest, but a muted loop (banner, preview) counts for little.
+  const weight = (v) => v.offsetWidth * v.offsetHeight * (v.muted || v.loop ? 0.1 : 1);
+  const mainVideo = () => videos().filter((x) => x.offsetWidth > 0).sort((a, b) => weight(b) - weight(a))[0];
+  const toOffscreen = (msg) => chrome.runtime.sendMessage({ target: 'offscreen', ...msg }).catch(() => {});
+
+  // Subtitles the browser itself knows: <track> elements and tracks a player adds by script.
+  function trackCues(v) {
+    const tracks = [...v.textTracks].filter((t) => t.kind === 'subtitles' || t.kind === 'captions');
+    const named = (t) => /^en\b/i.test(t.language) || /english/i.test(t.label);
+    let best = null;
+    for (const t of tracks.sort((a, b) => named(b) - named(a))) {
+      if (t.mode === 'disabled' && (named(t) || (!t.language && !t.label))) { t.mode = 'hidden'; revealed.add(t); }
+      if (!t.cues?.length || best) continue;
+      best = LTSubs.english(LTSubs.tidy([...t.cues].map((c) => ({ start: c.startTime, end: c.endTime, text: LTSubs.speakable(c.text || '') }))
+        .filter((c) => c.text && c.end > c.start)), named(t));
     }
-    return cues;
+    return { cues: best, other: tracks.length > 0 && !tracks.some(named) };
   }
-  // Subtitle lines are often half sentences; join them so the voice reads whole sentences.
-  function sentences(cues) {
-    const out = [];
-    let cur = null;
-    for (const c of cues) {
-      if (cur && (c.start - cur.end > 1.0 || cur.end - cur.start > 12 || /[.!?…]["')\]]?$/.test(cur.text))) {
-        out.push(cur);
-        cur = null;
-      }
-      if (!cur) cur = { id: `${subsFile}:${out.length + 1}`, start: c.start, end: c.end, text: c.text };
-      else { cur.end = c.end; cur.text += ' ' + c.text; }
+
+  // The sentences for the video as it is now; sent only when they changed.
+  const pick = LTSubs.picker();
+  const merged = new Map(); // subtitles that came in pieces
+  let loads = 0; // counts the videos loaded into the player
+  const pageId = () => location.pathname + (new URLSearchParams(location.search).get('v') || '');
+  function findSubtitles(v, force) {
+    const track = trackCues(v);
+    // Also when a track has the cues: the same file must not look unused when the next video comes.
+    const file = pick(ownFiles(), { loads, duration: v.duration, page: pageId() }, Date.now());
+    const cues = track.cues || file?.cues || [];
+    const last = cues[cues.length - 1];
+    const key = cues.length ? `${cues.length}|${cues[0].start}|${cues[0].text}|${last.end}|${last.text}` : '';
+    if (key === list.key && !force) return;
+    list = { key, sentences: LTSubs.sentences(cues), other: track.other };
+    toOffscreen({ type: 'subs', sentences: list.sentences });
+  }
+  // On YouTube the address of a caption file names its video.
+  function ownFiles() {
+    const id = /(^|\.)youtube\.com$/.test(location.hostname) && new URLSearchParams(location.search).get('v');
+    return LTSubs.joinPieces([...files.values()].filter((f) => !id || !f.video || f.video === id), merged);
+  }
+
+  const pictureDelay = () => (settings.mode === 'live' ? setDelay(settings.sec, settings.auto, settings.screen)
+    // The subtitles are timed to the video, so the picture only waits for on-screen text.
+    : settings.screen ? setDelay(1.5, false, true) : setDelay(0));
+
+  function tick() {
+    // Players create their <video> late or replace it between lessons.
+    if (view && (!view.video.isConnected || !view.video.offsetWidth)) { view.stop(); view = null; }
+    if (!view) pictureDelay();
+    sendClock();
+  }
+
+  let reported = false; // the offscreen document knows a video of this frame
+  function sendClock() {
+    if (!settings) return;
+    const v = mainVideo();
+    if (!v) {
+      if (reported) toOffscreen({ type: 'noVideo' });
+      reported = false;
+      clockVideo = null;
+      list.key = null;
+      return;
     }
-    if (cur) out.push(cur);
-    return out;
+    if (v !== clockVideo) { clockVideo = v; scanned = 0; loads++; }
+    const ad = !!document.querySelector('.html5-video-player.ad-showing'); // YouTube plays ads in the same <video>
+    const now = Date.now();
+    if (settings.mode === 'subtitles' && !ad && now - scanned > 1000) { scanned = now; findSubtitles(v); }
+    reported = true;
+    toOffscreen({
+      type: 'clock', time: v.currentTime, rate: v.playbackRate || 1, delay: view ? view.delay / 1000 : 0,
+      stopped: v.paused || v.ended || v.seeking || v.readyState < 3 || !v.playbackRate || ad, paused: v.paused && !v.ended,
+      area: weight(v), other: list.other || ownFiles().some((f) => !f.cues),
+    });
   }
-  async function loadSubtitles(url) {
-    try {
-      const cues = parseSubs(await (await fetch(url)).text());
-      const all = cues.map((c) => c.text).join(' ');
-      const latin = (all.match(/[A-Za-z]/g) || []).length / Math.max(1, all.replace(/\s/g, '').length);
-      if (cues.length < 3 || latin < 0.6) return; // not English
-      subsFile++;
-      subs = sentences(cues);
-      applyMode();
-    } catch {}
+  // Media events also arrive when the tab is in the background, where timers are slowed down.
+  for (const type of ['play', 'playing', 'pause', 'waiting', 'seeking', 'seeked', 'ratechange', 'timeupdate', 'ended']) {
+    document.addEventListener(type, (e) => { if (e.target === mainVideo()) sendClock(); }, true);
   }
-  (function watchSubtitles() {
-    try { performance.setResourceTimingBufferSize(5000); } catch {}
-    const seen = new Set();
-    const check = (name) => { if (SUB_URL.test(name) && !seen.has(name)) { seen.add(name); loadSubtitles(name); } };
+  document.addEventListener('loadedmetadata', (e) => {
+    if (e.target === mainVideo()) { loads++; scanned = 0; }
+  }, true);
+
+  function addFile({ url, at, text }) {
+    if (LTSubs.notSpeech(url)) return;
+    const known = files.get(url);
+    if (known?.text === text) { known.at = at; } else {
+      const cues = LTSubs.parse(text);
+      if (!cues.length) return;
+      let video = null;
+      try { video = new URL(url).searchParams.get('v'); } catch {}
+      files.set(url, { url, text, raw: cues, cues: LTSubs.english(cues, LTSubs.saysEnglish(url)), at, video, usedFor: known?.usedFor ?? null });
+    }
+    while (files.size > 120) files.delete(files.keys().next().value);
+    scanned = 0;
+    sendClock();
+  }
+
+  // The extension notes subtitle requests itself; this finds files that came from a cache.
+  (function watchResources() {
+    const check = (name) => {
+      if (/\.(srt|vtt|webvtt)(\?|#|$)/i.test(name)) chrome.runtime.sendMessage({ type: 'subsUrl', url: name }).catch(() => {});
+    };
     try {
-      new PerformanceObserver((list) => list.getEntries().forEach((e) => check(e.name)))
-        .observe({ type: 'resource', buffered: true });
+      new PerformanceObserver((l) => l.getEntries().forEach((e) => check(e.name))).observe({ type: 'resource', buffered: true });
     } catch {}
   })();
 
-  const mainVideo = () => videos().filter((x) => x.offsetWidth > 0).sort((a, b) => b.offsetWidth - a.offsetWidth)[0];
-  const subsActive = () => !!(settings?.subs && subs.length && mainVideo());
+  function endSubtitles() {
+    for (const t of revealed) if (t.mode === 'hidden') t.mode = 'disabled';
+    revealed.clear();
+    list = { key: null, sentences: [] };
+  }
 
-  // Picture and speech mode for the current settings and subtitles.
+  // Picture and speech mode for the current settings.
   function applyMode() {
-    if (!settings) return;
-    const active = subsActive();
-    if (active) {
-      // The subtitles are timed to the video, so the picture only waits for on-screen text.
-      if (settings.screen) setDelay(1.5, false, true); else setDelay(0);
-      if (!subsTimer) subsTimer = setInterval(subsTick, 100);
+    pictureDelay();
+    if (!timer) timer = setInterval(tick, 250);
+    if (settings.mode === 'subtitles') {
+      list.key = null; // send them again: the offscreen document starts from nothing
+      scanned = 0;
     } else {
-      setDelay(settings.sec, settings.auto, settings.screen);
-      clearInterval(subsTimer); subsTimer = 0;
+      endSubtitles();
     }
-    if (videos().length) {
-      chrome.runtime.sendMessage({ type: 'subsMode', active, count: active ? subs.length : 0 }).catch(() => {});
-    }
+    sendClock();
   }
 
-  function subsTick() {
-    const v = view?.video || mainVideo();
-    if (!v || !subsActive()) return;
-    const shownTime = v.currentTime - (view ? view.delay / 1000 : 0); // media time on screen
-    for (const s of subs) { // synthesize the next 20 s ahead
-      if (s.start > v.currentTime + 20) break;
-      if (!s.requested && s.end > shownTime) {
-        s.requested = true;
-        chrome.runtime.sendMessage({ type: 'speak', id: s.id, text: s.text, dur: s.end - s.start }).catch(() => {});
-      }
-    }
-    if (v.paused) return;
-    for (const s of subs) {
-      if (s.start > shownTime) break;
-      if (s.played) continue;
-      s.played = true;
-      if (shownTime < s.start + 1.0) chrome.runtime.sendMessage({ type: 'playCue', id: s.id }).catch(() => {});
-    }
+  function resume() {
+    for (const v of videos()) if (v.__ltAutoPaused) { v.__ltAutoPaused = false; v.play().catch(() => {}); }
   }
-  // After a seek, sentences before the new position count as played, later ones as not.
-  document.addEventListener('seeked', (e) => {
-    if (!(e.target instanceof HTMLVideoElement) || !subs.length) return;
-    const shownTime = e.target.currentTime - (view ? view.delay / 1000 : 0);
-    for (const s of subs) s.played = s.start + 1.0 < shownTime;
-  }, true);
 
-  function onMessage(msg) {
+  function onMessage(msg, sender, reply) {
     if (!msg?.lt) return;
-    if (msg.type === 'videoDelay') {
-      settings = { sec: msg.sec, auto: msg.auto, screen: msg.screen, subs: msg.subs };
-      applyMode();
+    if (msg.type === 'fetchSubs') {
+      const get = (credentials) => fetch(msg.url, { credentials }).then((r) => (r.ok ? r.text() : null)).catch(() => null);
+      get('same-origin').then((t) => t || get('include')).then(reply);
+      return true;
     }
+    if (msg.type === 'mode') { settings = msg; applyMode(); }
+    else if (msg.type === 'subsFile') addFile(msg);
     else if (msg.type === 'screen') view?.onScreen(msg);
     else if (msg.type === 'syncSample') { if (view?.auto) view.addSample(msg.sec); }
-    if (msg.type === 'caption') caption(msg.text, msg.duration, msg.system);
+    else if (msg.type === 'caption') caption(msg.text, msg.duration, msg.system);
     else if (msg.type === 'control' && msg.action === 'pause') {
       for (const v of videos()) if (!v.paused) { v.__ltAutoPaused = true; v.pause(); }
-    } else if (msg.type === 'control' && msg.action === 'play') {
-      for (const v of videos()) if (v.__ltAutoPaused) { v.__ltAutoPaused = false; v.play().catch(() => {}); }
-    } else if (msg.type === 'stopped') {
-      for (const v of videos()) if (v.__ltAutoPaused) { v.__ltAutoPaused = false; v.play().catch(() => {}); }
+    } else if (msg.type === 'control' && msg.action === 'play') resume();
+    else if (msg.type === 'stopped') {
+      resume();
       box?.remove();
+      endSubtitles();
+      clearInterval(timer);
+      timer = 0;
       settings = null;
-      clearInterval(subsTimer); subsTimer = 0;
-      for (const s of subs) s.requested = s.played = false;
       setDelay(0);
     }
   }
   chrome.runtime.onMessage.addListener(onMessage);
   // Injected after the start (a new page or iframe in the translated tab): fetch the settings.
-  chrome.runtime.sendMessage({ type: 'hello' }).then(onMessage).catch(() => {});
+  chrome.runtime.sendMessage({ type: 'hello' }).then((m) => onMessage(m)).catch(() => {});
 })();

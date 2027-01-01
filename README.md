@@ -1,8 +1,15 @@
-# Live Translator (中文 → English, speech to speech)
+# Live Translator (Chinese videos in English)
 
-Replaces the Chinese audio of a video in a browser tab (an online course, a talk, a stream) with live English
-speech, shows English captions, and covers Chinese text in the picture with its translation. Everything runs locally
-on the Mac; no cloud services unless you choose the optional `claude` translator.
+Makes a Chinese video in a browser tab (an online course, a talk, a stream) speak English. You choose between two modes:
+
+| | **Subtitles** | **Live translation** |
+|---|---|---|
+| What it does | speaks the video's own English subtitles, each exactly when it is due | listens to the Chinese speech and translates it, ~2 s behind |
+| Use it when | the video has English subtitles | it has none |
+| Needs | only the extension; optionally the small voice server (130 MB + 350 MB voice) for a more natural voice | the full server (1.4 GB + 6 GB of models), Apple Silicon Mac |
+| Chinese text in the picture | optional, needs the full server | yes |
+
+Everything runs on your computer; no cloud services unless you choose the optional `claude` translator.
 
 ![Before and after: Chinese slide and app panels, then the same frame with English text and a caption](docs/demo.gif)
 
@@ -16,14 +23,28 @@ voice instead of the teacher.*
 > sites forbid copying or redistributing their content in their terms, so don't use this to record, re-publish or
 > share a translated version of someone else's videos, and check the site's terms if you're unsure.
 
-**Where it works.** The English voice and captions work on any tab that plays sound. Tested:
+**Where it works.** Live translation works on any tab that plays sound. The Subtitles mode needs a player that loads
+its English subtitles as `.srt`, `.vtt` or `.webvtt` files (also in many small pieces), as browser text tracks, or YouTube's captions. On-screen text and the
+delayed picture need readable frames, so they don't work on DRM video (Netflix and the like).
 
-| Site | Voice + captions | Delayed picture, on-screen text | Subtitle mode |
-|---|---|---|---|
-| Course players that load `.srt`/`.vtt` subtitle files | ✓ | ✓ (player in an iframe) | ✓ |
-| YouTube | ✓ (tested end to end) | ✓ (frames readable at full resolution) | – (falls back to live translation) |
-| Bilibili | not tried | frames readable, but only 360p when logged out | – (falls back to live translation) |
-| DRM video (Netflix, …) | ✓ expected | ✗ (the browser hides the frames) | – |
+## Subtitles mode
+
+- The extension notes the address of every subtitle file the page loads, also before you click *Start* and in frames
+  other than the player's, and reads the browser's own text tracks. It takes the English one; of a bilingual file it
+  takes the English lines. Nothing leaves your computer: the addresses are kept in memory until the tab moves on.
+- Subtitle lines are joined into sentences. With the server running, each is synthesized up to 30 s ahead and played
+  when the picture reaches it. Without the server, your computer's own voice reads them.
+- Seeking, pausing and the next lesson in the same player are followed (except when the next one has exactly the same
+  length and address, and no subtitles of its own). If the server is too slow for a sentence, your computer's voice
+  reads it instead, so nothing is skipped.
+- **Playback speed:** the voice follows the video up to 1.75× its normal pace, which covers most subtitles on a video
+  at 2×. When it still can't keep up (denser text, faster video), the video pauses for a moment until it has caught up;
+  you can turn that off under *Advanced*, then sentences that are too late are left out.
+- If there are no English subtitles, the original sound stays on and the popup says what is missing. It does not
+  switch to live translation by itself; choose that mode in the popup, also while it is running.
+- Switch the English subtitles on in the player if they aren't found: many players only load them then.
+
+## Live translation mode
 
 ```
 Chrome tab ──tabCapture──▶ offscreen doc ──16 kHz PCM / WebSocket──▶ server.py
@@ -33,12 +54,6 @@ Chrome tab ──tabCapture──▶ offscreen doc ──16 kHz PCM / WebSocket�
    └──── English speech + captions ◀──────── float32 audio ◀─────────┘ Kokoro TTS (CPU, own thread)
 ```
 
-- **Official subtitles first** (popup option, on by default): many course videos come with professional English
-  subtitles, which the player loads as an `.srt` or `.vtt` file. When it does, the extension speaks those instead of translating:
-  each sentence (subtitle lines joined at sentence ends) is synthesized ~20 s ahead and played when the picture
-  reaches its timestamp (measured 0.05–0.1 s late). No speech recognition or translation runs and no tab audio
-  goes to the server; the picture is only delayed 1.5 s when on-screen text is translated, otherwise not at all.
-  Lessons without English subtitles are translated live as described below. The popup says which mode is active.
 - **The original voice is gone.** Chrome stops playing a tab's audio to the speakers while an extension captures
   it. The popup has an *Original audio volume* slider (default 0 %) if you want some of it back, e.g. for the music.
 - **Captions.** The English text is also shown over the video. The caption is drawn inside the frame that holds the
@@ -51,6 +66,9 @@ Chrome tab ──tabCapture──▶ offscreen doc ──16 kHz PCM / WebSocket�
   joined into one (up to 15 s), so the translator gets whole sentences and fewer calls. If queued English plus
   untranslated Chinese exceeds *N* seconds, the extension pauses the video and starts it again once both have
   drained. You can turn this off in the popup.
+- **Playback speed.** At a faster video speed the English is spoken faster too (up to 1.75×) and shorter pauses count as
+  the end of a piece. Recognition of clear speech stays good up to about 2.5×; the English needs the time, so at 2× and
+  more expect the video to pause now and then to let it catch up.
 - **Seeking** drops all queued speech so you don't hear the old position.
 - **Chinese text in the picture** (popup, on by default, needs the delayed picture): about once a second, when the
   picture has changed, the extension sends the full-resolution frame to the server. Apple Vision reads the Chinese
@@ -72,27 +90,31 @@ Chrome tab ──tabCapture──▶ offscreen doc ──16 kHz PCM / WebSocket�
 
 ## Install
 
-You need a Mac with Apple Silicon (M1 or newer), 16 GB of memory or more, about 7 GB of free disk space, and Chrome.
+**1. The extension.** Download `live-translator-extension.zip` from the
+[latest release](https://github.com/Crontis/live-translator/releases/latest) and unzip it into a folder you keep.
+Open `chrome://extensions`, switch on *Developer mode* (top right), click *Load unpacked* and select that folder.
+The Subtitles mode now works with your computer's voice.
 
-**1. The translator.** Open the Terminal app and run these two commands. The first installs
-[uv](https://docs.astral.sh/uv/), which brings its own Python; skip it if you have uv.
+**2. The server** (for the natural voice, and for live translation). Open the Terminal app and install
+[uv](https://docs.astral.sh/uv/), which brings its own Python; skip this if you have uv.
 
 ```sh
 curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
 
-Open a new Terminal window, then:
+Open a new Terminal window, then install **one** of these:
 
 ```sh
+# the natural voice only
 uv tool install --python 3.12 "git+https://github.com/Crontis/live-translator#subdirectory=server"
+
+# with live translation: a Mac with Apple Silicon, 16 GB of memory or more, about 8 GB of free disk space
+uv tool install --python 3.12 "live-translator[live] @ git+https://github.com/Crontis/live-translator#subdirectory=server"
 ```
 
-**2. The extension.** Download `live-translator-extension.zip` from the
-[latest release](https://github.com/Crontis/live-translator/releases/latest) and unzip it into a folder you keep.
-Open `chrome://extensions`, switch on *Developer mode* (top right), click *Load unpacked* and select that folder.
-
 **Update:** run `uv tool upgrade live-translator`, replace the contents of the extension folder with the new zip, and
-click the reload arrow on the extension in `chrome://extensions`.
+click the reload arrow on the extension in `chrome://extensions`. Live translation became an optional part in 0.3: if you
+used it before, run the second install command above instead of `uv tool upgrade` once.
 
 **Uninstall:** run `uv tool uninstall live-translator`, remove the extension, and delete
 `~/Library/Application Support/live-translator` and the `models--mlx-community--Qwen3-*` folders in
@@ -100,13 +122,14 @@ click the reload arrow on the extension in `chrome://extensions`.
 
 ## Use
 
-1. Run `live-translator` in the Terminal app and leave the window open. The first start downloads the models
-   (about 6 GB); later starts take a few seconds.
-2. Open the video and click the extension icon. The dot at the top turns green when the translator is ready.
-3. Enter what the video is about (e.g. `cooking`, or `anime illustration in Clip Studio Paint`), so the translator
-   picks the right terms. Name the software too if you know it.
-4. Click **Translate this tab** and press play. Click the icon again → **Stop translating** to get the original audio
-   back.
+1. If you installed the server, run `live-translator` in the Terminal app and leave the window open. The first start
+   downloads the voice (350 MB). The live translation models (about 6 GB) are downloaded when you first choose that
+   mode, and only loaded into memory when it is used.
+2. Open the video, click the extension icon and choose the mode. The dot shows whether the server is ready.
+3. For live translation, enter what the video is about (e.g. `cooking`, or `anime illustration in Clip Studio Paint`),
+   so the translator picks the right terms. Name the software too if you know it.
+4. Click **Start in this tab** and press play. The popup says what is happening, e.g. *Next in 4 s* or *No subtitles
+   found yet*. Click the icon again → **Stop** to get the original audio back.
 
 Press Ctrl+C in the Terminal window to stop the translator and free its memory. Its log prints every utterance with its
 translation and timings.
@@ -115,7 +138,7 @@ translation and timings.
 
 `live-translator --help` lists all of them.
 
-### Translation modes (`--translator`)
+### Live translation: translators (`--translator`)
 
 | Mode | How | Quality | Delay after a sentence ends |
 |---|---|---|---|
@@ -159,15 +182,17 @@ If the English is choppy or wrong at the cuts, try `--min-silence 0.35 --max-len
 
 ## Development
 
-From a git checkout, `uv run live-translator` in `server/` starts the server; models and your glossary
+From a git checkout, `uv run --extra live live-translator` in `server/` starts the server (without `--extra live`:
+voice only); models and your glossary
 (`glossary.local.tsv`) then stay in `server/`. Load the extension unpacked from `extension/`.
 
 To release, set the same version in `extension/manifest.json` and `server/pyproject.toml`, and push a tag `vX.Y.Z`.
 A workflow then creates the GitHub release with the extension zip.
 
-### Test without a browser
+### Tests
 
-Needs `ffmpeg`, and a running server.
+`node --test tests/*.mjs` checks how subtitle files are read. To run a recording through the live translation without a
+browser (needs `ffmpeg`, and a running server):
 
 ```sh
 say -v Tingting -o zh.aiff "大家好，欢迎来到这节课。今天我们要学习如何画人物的头部。"
@@ -177,22 +202,18 @@ afplay out.wav
 
 ## Limits
 
-- **Apple Silicon Macs only.** Speech recognition and translation run on MLX and on-screen text is read with Apple
+- **Live translation: Apple Silicon Macs only.** Speech recognition and translation run on MLX and on-screen text is read with Apple
   Vision, neither of which exists on Windows, Linux or Intel Macs. It was built and measured on an M1 Max with 32 GB;
   the models need about 7 GB of memory, and slower chips add delay.
 - **Chrome (or another Chromium browser) only**, and the extension is loaded unpacked; it is not in the Chrome
   Web Store, so it does not update itself.
 - **Chinese to English only.** The prompts, glossary and text detection are written for that pair.
-- **Subtitle mode** only finds subtitle files whose address contains `/subtitle/` and ends in `.srt` or `.vtt`, which
-  is how the players it was tested with load them. Other players fall back to live translation. The extension only
-  sees requests the page made before you clicked *Translate this tab* if they are among the page's first 250; if a
-  lesson with subtitles is translated live anyway, reload the page while translating.
+- **Subtitles mode** can't read subtitles that are burnt into the picture, or that a player draws from a format of its own.
 - **The picture delay** draws the video on a canvas, so it does not work on DRM-protected video (Netflix and the
   like), where the browser hides the frames. There the English is simply ~2 s behind the picture.
-- **No automated tests.** `server/test_client.py` runs a recording through the server by hand.
 - **Only browser extensions may connect to the server.** It listens on `127.0.0.1` only and refuses WebSocket
   connections from web pages (checked by their `Origin`), so a site you visit can't use or reset it.
-- **The extension only runs in the tab you translate.** Its script is injected into that tab when you start (and
+- **The extension only runs in the tab you start it in.** In other tabs it only notes the addresses of subtitle files. Its script is injected into that tab when you start (and
   into pages and frames that load there while translating), not into any other page you visit.
 
 - Speech recognition still mishears now and then (喷枪 → 宽枪, 图层 → 涂层). The translator usually repairs them

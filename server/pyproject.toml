@@ -1,6 +1,6 @@
 [project]
 name = "live-translator"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local server for the live Chinese-to-English speech translator"
 license = "MIT"
 authors = [
@@ -8,18 +8,23 @@ authors = [
 ]
 requires-python = ">=3.12"
 # `uv tool install` ignores uv.lock, so packages that change quickly are capped here.
+# These are enough for the subtitles mode (the voice).
 dependencies = [
+    "kokoro-onnx>=0.6.1,<0.7",
+    "numpy>=2.5.5,<2.6",  # numba (from mlx-whisper) needs <2.6; without the cap uv picks a numba that cannot be built
+    "onnxruntime>=1.32.0,<2",
+    "websockets>=17.4,<18",
+]
+
+[project.optional-dependencies]
+# Live translation: speech recognition, translation and on-screen text. Apple Silicon only.
+live = [
     "anthropic>=2.15.0,<3",
     "huggingface-hub>=2.5.0,<3",
-    "kokoro-onnx>=0.6.1,<0.7",
     "mlx-audio>=0.6.9,<0.7",
     "mlx-lm>=0.32.2,<0.33",
     "mlx-whisper>=0.4.3,<0.5",
-    "numpy>=2.5.5,<3",
-    "onnxruntime>=1.32.0,<2",
     "pyobjc-framework-vision>=13.1,<14",
-    "soundfile>=0.14.0,<0.15",
-    "websockets>=17.4,<18",
 ]
 
 [project.scripts]
@@ -31,3 +36,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["live_translator"]
+
+[dependency-groups]
+dev = ["soundfile>=0.14.0,<0.15"]  # test_client.py

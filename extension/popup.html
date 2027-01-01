@@ -11,14 +11,22 @@
   input[type=number] { width: 60px; }
   button { cursor: pointer; }
   summary { cursor: pointer; margin-top: 10px; }
-  code { flex: 1; padding: 4px 6px; border: 1px solid #8886; border-radius: 4px; }
+  code { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 4px 6px; border: 1px solid #8886; border-radius: 4px; }
   #toggle { width: 100%; padding: 8px; font-size: 14px; margin-top: 8px; }
   #status { opacity: .7; margin-top: 8px; min-height: 1em; }
+  #status.ok { color: #2b7; opacity: 1; }
+  #status.problem { color: #d55; opacity: 1; }
+  fieldset { border: 0; padding: 0; margin: 10px 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  fieldset label { margin: 0; padding: 8px; border: 1px solid #8886; border-radius: 6px; cursor: pointer; }
+  fieldset label:has(:checked) { border-color: #2b7; box-shadow: inset 0 0 0 1px #2b7; }
+  legend { position: absolute; opacity: 0; pointer-events: none; }
+  fieldset small { display: block; opacity: .7; margin-top: 3px; }
+  body:not(.live) .live-only, body.live .subs-only { display: none; }
   #server { display: flex; gap: 6px; align-items: baseline; }
   #dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: #999; }
   #dot.ready { background: #2b7; }
   #dot.loading { background: #e90; }
-  #dot.offline { background: #d33; }
+  #dot.offline, #dot.missing, #dot.failed { background: #d33; }
   #help { margin: 8px 0; padding: 8px; border: 1px solid #8886; border-radius: 6px; }
   #help p { margin: 0 0 6px; }
   #help p:last-child { margin: 6px 0 0; }
@@ -27,34 +35,42 @@
 </head>
 <body>
   <h1>Live Translator · 中文 → English</h1>
+  <fieldset>
+    <legend>Mode</legend>
+    <label><input type="radio" name="mode" value="subtitles"> <b>Subtitles</b>
+      <small>Speaks the video's own English subtitles, exactly on time</small></label>
+    <label><input type="radio" name="mode" value="live"> <b>Live translation</b>
+      <small>Translates the Chinese speech, for videos without English subtitles</small></label>
+  </fieldset>
   <div id="server" role="status"><span id="dot"></span><span id="serverText">Looking for the translator…</span></div>
   <div id="help" hidden>
-    <p>Open the Terminal app, run this and leave the window open:</p>
+    <p id="helpText"></p>
     <div class="command"><code id="command">live-translator</code><button id="copy">Copy</button></div>
     <p>Not installed yet? <a href="https://github.com/Crontis/live-translator#install" target="_blank">How to install it</a></p>
   </div>
-  <label>What is the video about? <input type="text" id="topic" maxlength="200"
+  <label class="live-only">What is the video about? <input type="text" id="topic" maxlength="200"
     placeholder="e.g. cooking, or drawing in Photoshop"></label>
   <label>Original audio volume <span id="ovv"></span>
     <input type="range" id="originalVolume" min="0" max="1" step="0.05"></label>
-  <label><input type="checkbox" id="useSubtitles"> Speak the video's own English subtitles when it has
-    them (exact timing; otherwise translate live)</label>
-  <label><input type="checkbox" id="screenText"> Translate Chinese text in the picture
+  <label><input type="checkbox" id="captions"> Show the spoken English over the video</label>
+  <label class="live-only"><input type="checkbox" id="screenText"> Translate Chinese text in the picture
     (needs the picture delay)</label>
+  <label class="subs-only"><input type="checkbox" id="subsScreenText"> Translate Chinese text in the picture
+    (loads the live translation models)</label>
   <details>
     <summary>Advanced</summary>
-    <label><input type="checkbox" id="autoSync"> Pause video while translation lags more than
-      <input type="number" id="maxLag" min="2" max="60" step="1"> s</label>
-    <label>Show the picture <input type="number" id="videoDelay" min="0" max="10" step="0.5"> s late,
+    <label><input type="checkbox" id="autoSync"> Pause the video briefly when the English falls behind<span class="live-only">
+      by more than <input type="number" id="maxLag" aria-label="Seconds the English may fall behind" min="2" max="60" step="1"> s</span></label>
+    <label class="live-only">Show the picture <input type="number" id="videoDelay" min="0" max="10" step="0.5"> s late,
       in sync with the English (0 = off)</label>
-    <label><input type="checkbox" id="videoDelayAuto"> Adjust the picture delay automatically
+    <label class="live-only"><input type="checkbox" id="videoDelayAuto"> Adjust the picture delay automatically
       <span id="pictureDelay"></span></label>
-    <label><input type="checkbox" id="holdPhrases"> Wait for the rest of unfinished phrases
+    <label class="live-only"><input type="checkbox" id="holdPhrases"> Wait for the rest of unfinished phrases
       (better sentences, often 2–4 s more delay)</label>
-    <label>Server <input type="text" id="serverUrl"></label>
+    <label>Server <input type="text" id="serverUrl" placeholder="ws://127.0.0.1:8765"></label>
   </details>
-  <button id="toggle">Translate this tab</button>
-  <div id="status"></div>
+  <button id="toggle">Start in this tab</button>
+  <div id="status" role="status"></div>
   <script src="popup.js"></script>
 </body>
 </html>
